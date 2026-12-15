@@ -1,0 +1,23 @@
+{
+  "id": "./",
+  "name": "Daytime",
+  "short_name": "Daytime",
+  "description": "A little space for focus, rest, and everything in between.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f6f2",
+  "theme_color": "#f7f6f2",
+  "orientation": "any",
+  "lang": "en",
+  "prefer_related_applications": false,
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

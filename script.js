@@ -7,25 +7,124 @@
   const SETTINGS_KEY = "daytime.settings.v2";
   const HISTORY_KEY = "daytime.history.v1";
 
-  const defaults = {
-    name: "",
-    duration: 300,
-    focusMinutes: 25,
-    breakMinutes: 5,
-    autoStart: false,
-    autoRepeat: false,
-    autoFocus: false,
-    ringtone: "chime",
-    volume: 60,
-  };
+  /* PWA installation */
 
-  const soundNames = {
-    chime: "Soft chime",
-    digital: "Digital alarm",
-    bell: "Gentle bell",
-    pulse: "Pulse",
-    silent: "Silent",
-  };
+  let installPrompt = null;
+  let installing = false;
+  let installed = window.matchMedia("(display-mode: standalone)").matches;
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    installPrompt = event;
+    updateInstallButton();
+
+    console.info("[Daytime::PWA] Installation available.");
+  });
+
+  window.addEventListener("appinstalled", () => {
+    installed = true;
+    installing = false;
+    installPrompt = null;
+
+    updateInstallButton();
+    showToast("Daytime installed successfully.");
+  });
+
+  function updateInstallButton() {
+    const button = $("install-button");
+
+    if (!button) return;
+
+    button.hidden = installed;
+    button.disabled = installing;
+
+    button.title = installPrompt ? "Install Daytime" : "Installation options";
+
+    button.setAttribute("aria-label", "Install Daytime");
+  }
+
+  async function installApp() {
+    if (installing) return;
+
+    if (installed) {
+      showToast("Daytime is already installed.");
+      return;
+    }
+
+    if (!installPrompt) {
+      const edge = navigator.userAgent.includes("Edg/");
+
+      alert(
+        edge
+          ? "Open the Edge menu, select Apps, then Install this site as an app."
+          : "Open the Chrome menu, select Cast, save and share, then Install page as app.",
+      );
+
+      console.warn("[Daytime::PWA] Native installation prompt unavailable.");
+
+      return;
+    }
+
+    installing = true;
+    updateInstallButton();
+
+    const prompt = installPrompt;
+    installPrompt = null;
+
+    try {
+      await prompt.prompt();
+
+      const result = await prompt.userChoice;
+
+      if (result.outcome === "accepted") {
+        showToast("Installation accepted.");
+      } else {
+        showToast("Installation cancelled.");
+      }
+
+      console.info("[Daytime::PWA]", result.outcome);
+    } catch (error) {
+      console.error("[Daytime::PWA]", error);
+
+      showToast("Unable to open installation dialog.");
+    } finally {
+      installing = false;
+      updateInstallButton();
+    }
+  }
+
+  async function registerServiceWorker() {
+    if (!("serviceWorker" in navigator)) {
+      console.warn("[Daytime::PWA] Service workers unavailable.");
+      return;
+    }
+
+    if (!window.isSecureContext) {
+      console.warn("[Daytime::PWA] HTTPS or localhost required.");
+      return;
+    }
+
+    try {
+      const registration = await navigator.serviceWorker.register("./sw.js", {
+        scope: "./",
+        updateViaCache: "none",
+      });
+
+      console.info(
+        "[Daytime::PWA] Service worker registered.",
+        registration.scope,
+      );
+
+      await registration.update();
+    } catch (error) {
+      console.error(
+        "[Daytime::PWA] Service worker registration failed.",
+        error,
+      );
+    }
+  }
+
+  /* Storage */
 
   function readStorage(key, fallback) {
     try {
@@ -51,6 +150,28 @@
       : min;
   }
 
+  /* Settings */
+
+  const defaults = {
+    name: "",
+    duration: 300,
+    focusMinutes: 25,
+    breakMinutes: 5,
+    autoStart: false,
+    autoRepeat: false,
+    autoFocus: false,
+    ringtone: "chime",
+    volume: 60,
+  };
+
+  const soundNames = {
+    chime: "Soft chime",
+    digital: "Digital alarm",
+    bell: "Gentle bell",
+    pulse: "Pulse",
+    silent: "Silent",
+  };
+
   let settings = {
     ...defaults,
     ...readStorage(SETTINGS_KEY, {}),
@@ -72,6 +193,8 @@
     history = [];
   }
 
+  /* Application state */
+
   let mode = "timer";
   let phase = "focus";
 
@@ -91,6 +214,7 @@
 
   let audioContext = null;
   let alarmInterval = null;
+
   const activeSounds = new Set();
 
   let toastTimeout = null;
@@ -99,6 +223,9 @@
   let notificationRequested = false;
   let notificationPending = null;
   let activeNotification = null;
+
+  let pipWindow = null;
+  let pipOpening = false;
 
   const setupDialog = $("setup-dialog");
   const confirmDialog = $("confirm-dialog");
@@ -150,14 +277,18 @@
   }
 
   function showToast(message) {
+    const toast = $("toast");
+
+    if (!toast) return;
+
     clearTimeout(toastTimeout);
 
-    $("toast").textContent = message;
-    $("toast").classList.add("visible");
+    toast.textContent = message;
+    toast.classList.add("visible");
 
     toastTimeout = setTimeout(() => {
-      $("toast").classList.remove("visible");
-    }, 2600);
+      toast.classList.remove("visible");
+    }, 3000);
   }
 
   /* Notifications */
@@ -248,7 +379,6 @@
         return false;
       } catch (error) {
         console.warn("[Daytime::Notifications]", error);
-
         return false;
       } finally {
         updateNotificationSettings();
@@ -267,21 +397,42 @@
       activeNotification.close();
       activeNotification = null;
     }
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker
+        .getRegistration()
+        .then((registration) => {
+          return registration?.getNotifications({
+            tag: "daytime-session",
+          });
+        })
+        .then((notifications) => {
+          notifications?.forEach((notification) => {
+            notification.close();
+          });
+        })
+        .catch(() => {});
+    }
   }
 
-  function sendNotification(title, message) {
+  async function sendNotification(title, message) {
     if (!notificationsSupported() || Notification.permission !== "granted") {
       return;
     }
 
-    try {
-      closeNotification();
+    const options = {
+      body: message,
+      icon: new URL("./favicon.svg", document.baseURI).href,
+      tag: "daytime-session",
+      silent: true,
+    };
 
-      const notification = new Notification(title, {
-        body: message,
-        tag: "daytime-session",
-        silent: true,
-      });
+    try {
+      if (activeNotification) {
+        activeNotification.close();
+      }
+
+      const notification = new Notification(title, options);
 
       activeNotification = notification;
 
@@ -295,12 +446,18 @@
           activeNotification = null;
         }
       };
-
-      notification.onerror = (error) => {
-        console.warn("[Daytime::Notifications]", error);
-      };
     } catch (error) {
-      console.warn("[Daytime::Notifications]", error);
+      try {
+        const registration = await navigator.serviceWorker?.getRegistration();
+
+        if (!registration?.active) {
+          throw error;
+        }
+
+        await registration.showNotification(title, options);
+      } catch (fallbackError) {
+        console.warn("[Daytime::Notifications]", fallbackError);
+      }
     }
   }
 
@@ -319,19 +476,13 @@
 
     const name = settings.name.trim();
 
-    sendNotification(
+    void sendNotification(
       titles[type] || "Session complete",
       name
-        ? `${name} — ${messages[type] || "Session complete."}`
+        ? `${name} — ${messages[type]}`
         : messages[type] || "Your session has finished.",
     );
   }
-
-  $("enable-notifications")?.addEventListener("click", () =>
-    requestNotificationPermission(true),
-  );
-
-  window.addEventListener("focus", updateNotificationSettings);
 
   /* Confirmation dialog */
 
@@ -361,28 +512,13 @@
     }
   }
 
-  $("confirm-cancel").addEventListener("click", () =>
-    resolveConfirmation(false),
-  );
-
-  $("confirm-accept").addEventListener("click", () =>
-    resolveConfirmation(true),
-  );
-
-  confirmDialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    resolveConfirmation(false);
-  });
-
   /* Audio engine */
 
   async function initializeAudio() {
     try {
       const AudioEngine = window.AudioContext || window.webkitAudioContext;
 
-      if (!AudioEngine) {
-        return false;
-      }
+      if (!AudioEngine) return false;
 
       if (!audioContext) {
         audioContext = new AudioEngine();
@@ -406,12 +542,9 @@
     type = "sine",
     volume = settings.volume,
   ) {
-    if (!audioContext || volume <= 0) {
-      return;
-    }
+    if (!audioContext || volume <= 0) return;
 
     const oscillator = audioContext.createOscillator();
-
     const gain = audioContext.createGain();
 
     const time = audioContext.currentTime + offset;
@@ -483,7 +616,7 @@
       try {
         oscillator.stop();
       } catch {
-        // Oscillator has already stopped.
+        // Already stopped.
       }
     }
 
@@ -497,12 +630,16 @@
     stopSounds();
 
     $("alarm-banner").hidden = true;
+
+    renderPiP();
   }
 
   function startAlarm(repeating = true) {
     stopAlarm();
 
     $("alarm-banner").hidden = false;
+
+    renderPiP();
 
     if (settings.ringtone === "silent" || settings.volume === 0) {
       return;
@@ -515,12 +652,28 @@
     }
   }
 
-  $("silence").addEventListener("click", () => {
-    stopAlarm();
-    closeNotification();
-  });
-
   /* Rendering */
+
+  function getProgress() {
+    return sessionDuration > 0
+      ? Math.min(100, Math.max(0, (1 - remaining / sessionDuration) * 100))
+      : 0;
+  }
+
+  function getStartLabel() {
+    if (running) return "Pause";
+    if (started) return "Resume";
+
+    if (mode === "stopwatch") {
+      return "Start stopwatch";
+    }
+
+    if (mode === "focus") {
+      return phase === "focus" ? "Start focus" : "Start break";
+    }
+
+    return "Start timer";
+  }
 
   function render() {
     const value = mode === "stopwatch" ? currentElapsed() : remaining;
@@ -530,12 +683,7 @@
     $("session-name").textContent =
       settings.name.trim() || defaultSessionName();
 
-    const progress =
-      sessionDuration > 0
-        ? Math.min(100, Math.max(0, (1 - remaining / sessionDuration) * 100))
-        : 0;
-
-    $("progress").style.width = `${progress}%`;
+    $("progress").style.width = `${getProgress()}%`;
 
     $("progress-container").hidden = mode === "stopwatch";
 
@@ -544,21 +692,12 @@
       : completed
         ? "Session complete — Daytime"
         : "Daytime";
+
+    renderPiP();
   }
 
   function updateControls() {
-    if (running) {
-      $("start").textContent = "Pause";
-    } else if (started) {
-      $("start").textContent = "Resume";
-    } else if (mode === "stopwatch") {
-      $("start").textContent = "Start stopwatch";
-    } else if (mode === "focus") {
-      $("start").textContent =
-        phase === "focus" ? "Start focus" : "Start break";
-    } else {
-      $("start").textContent = "Start timer";
-    }
+    $("start").textContent = getStartLabel();
 
     $("presets").hidden = mode !== "timer";
 
@@ -594,6 +733,8 @@
     }
 
     $("behavior-label").textContent = behavior.join(" · ") || "Manual start";
+
+    renderPiP();
   }
 
   /* Timer engine */
@@ -637,7 +778,6 @@
 
     if (mode !== "stopwatch" && remaining <= 0) {
       showToast("Please configure a valid duration.");
-
       return;
     }
 
@@ -672,6 +812,21 @@
     render();
   }
 
+  function toggleSession() {
+    if (running) {
+      pauseSession();
+      return;
+    }
+
+    void initializeAudio();
+
+    if (mode !== "stopwatch") {
+      void requestNotificationPermission();
+    }
+
+    startSession();
+  }
+
   function completeCountdown() {
     if (!running) return;
 
@@ -683,14 +838,12 @@
     const completedType = mode === "focus" ? phase : "timer";
 
     saveSession(sessionDuration, completedType);
-
     notifyCompletion(completedType);
 
     let shouldRestart = false;
 
     if (mode === "focus") {
       phase = phase === "focus" ? "break" : "focus";
-
       shouldRestart = settings.autoFocus;
     } else {
       shouldRestart = settings.autoRepeat;
@@ -717,9 +870,13 @@
       );
     } else if (mode === "focus") {
       showToast(
-        phase === "break" ? "Focus session complete." : "Break complete.",
+        completedType === "focus"
+          ? "Focus session complete."
+          : "Break complete.",
       );
     }
+
+    renderPiP();
   }
 
   function tick() {
@@ -737,30 +894,13 @@
     render();
   }
 
-  $("start").addEventListener("click", () => {
-    if (running) {
-      pauseSession();
-      return;
-    }
-
-    // Both APIs are called directly from
-    // the user's click to satisfy browser
-    // user-interaction requirements.
-
-    void initializeAudio();
-
-    if (mode !== "stopwatch") {
-      void requestNotificationPermission();
-    }
-
-    startSession();
-  });
-
-  $("reset").addEventListener("click", reset);
-
   /* Timer modes */
 
   async function switchMode(nextMode) {
+    if (!["timer", "stopwatch", "focus"].includes(nextMode)) {
+      return;
+    }
+
     if (nextMode === mode) return;
 
     if (started) {
@@ -786,24 +926,6 @@
     reset();
   }
 
-  $$(".tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      switchMode(tab.dataset.mode);
-    });
-  });
-
-  $$("[data-duration]").forEach((button) => {
-    button.addEventListener("click", () => {
-      if (started) return;
-
-      settings.duration = Number(button.dataset.duration);
-
-      writeStorage(SETTINGS_KEY, settings);
-
-      reset();
-    });
-  });
-
   /* Setup dialog */
 
   function openSetup() {
@@ -816,17 +938,13 @@
     $("seconds").value = settings.duration % 60;
 
     $("focus-minutes").value = settings.focusMinutes;
-
     $("break-minutes").value = settings.breakMinutes;
 
     $("auto-start").checked = settings.autoStart;
-
     $("auto-repeat").checked = settings.autoRepeat;
-
     $("auto-focus").checked = settings.autoFocus;
 
     $("timer-settings").hidden = mode !== "timer";
-
     $("focus-settings").hidden = mode !== "focus";
 
     $("volume").value = settings.volume;
@@ -855,40 +973,13 @@
     setupDialog.close();
   }
 
-  $("setup-button").addEventListener("click", openSetup);
-
-  $("close-setup").addEventListener("click", closeSetup);
-
-  $("cancel-setup").addEventListener("click", closeSetup);
-
-  setupDialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    closeSetup();
-  });
-
   function updateApplyButton() {
     $("apply-setup").textContent = $("auto-start").checked
       ? "Apply and start"
       : "Apply settings";
   }
 
-  $("auto-start").addEventListener("change", updateApplyButton);
-
-  $$("[data-step]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const input = $(button.dataset.step);
-
-      const change = Number(button.dataset.change);
-
-      input.value = clamp(
-        Number(input.value) + change,
-        Number(input.min),
-        Number(input.max),
-      );
-    });
-  });
-
-  $("setup-form").addEventListener("submit", async (event) => {
+  async function applySettings(event) {
     event.preventDefault();
 
     const duration =
@@ -915,9 +1006,7 @@
       breakMinutes: clamp($("break-minutes").value, 1, 60),
 
       autoStart: $("auto-start").checked,
-
       autoRepeat: $("auto-repeat").checked,
-
       autoFocus: $("auto-focus").checked,
 
       ringtone: draftSound,
@@ -954,7 +1043,6 @@
 
       if (settings.autoStart) {
         startSession();
-
         showToast("Settings applied. Session started.");
       } else {
         showToast("Settings applied.");
@@ -962,7 +1050,7 @@
     } finally {
       $("apply-setup").disabled = false;
     }
-  });
+  }
 
   /* Custom ringtone dropdown */
 
@@ -980,63 +1068,13 @@
     $("ringtone-trigger").setAttribute("aria-expanded", "false");
   }
 
-  $("ringtone-trigger").addEventListener("click", () => {
+  function toggleSoundSelect() {
     const open = $("ringtone-options").hidden;
 
     $("ringtone-options").hidden = !open;
 
     $("ringtone-trigger").setAttribute("aria-expanded", String(open));
-  });
-
-  $$("[data-sound]").forEach((button) => {
-    button.addEventListener("click", () => {
-      draftSound = button.dataset.sound;
-
-      updateSoundSelect();
-      closeSoundSelect();
-
-      $("ringtone-trigger").focus();
-    });
-  });
-
-  document.addEventListener("click", (event) => {
-    if (!$("ringtone-select").contains(event.target)) {
-      closeSoundSelect();
-    }
-  });
-
-  $("ringtone-select").addEventListener("keydown", (event) => {
-    const options = $$("[data-sound]");
-
-    const index = options.indexOf(document.activeElement);
-
-    if (event.key === "Escape") {
-      if (!$("ringtone-options").hidden) {
-        event.preventDefault();
-        event.stopPropagation();
-
-        closeSoundSelect();
-        $("ringtone-trigger").focus();
-      }
-    }
-
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-
-      $("ringtone-options").hidden = false;
-
-      $("ringtone-trigger").setAttribute("aria-expanded", "true");
-
-      const direction = event.key === "ArrowDown" ? 1 : -1;
-
-      const next =
-        index < 0 ? 0 : (index + direction + options.length) % options.length;
-
-      options[next]?.focus();
-    }
-  });
-
-  /* Volume and preview */
+  }
 
   function updateVolume() {
     const value = $("volume").value;
@@ -1046,9 +1084,7 @@
     $("volume").style.setProperty("--range-fill", `${value}%`);
   }
 
-  $("volume").addEventListener("input", updateVolume);
-
-  $("preview-sound").addEventListener("click", async () => {
+  async function previewSound() {
     if (draftSound === "silent") {
       showToast("Silent mode selected.");
       return;
@@ -1064,20 +1100,20 @@
     stopAlarm();
 
     playRingtone(draftSound, Number($("volume").value));
-  });
+  }
 
   /* Stopwatch */
 
-  $("lap").addEventListener("click", () => {
+  function addLap() {
     if (mode !== "stopwatch" || !running) {
       return;
     }
 
     laps.push(currentElapsed());
     renderLaps();
-  });
+  }
 
-  $("finish").addEventListener("click", () => {
+  function finishStopwatch() {
     if (mode !== "stopwatch" || !started) {
       return;
     }
@@ -1095,7 +1131,7 @@
     render();
 
     showToast("Stopwatch session saved.");
-  });
+  }
 
   function renderLaps() {
     const container = $("laps");
@@ -1105,15 +1141,12 @@
 
     laps.forEach((lap, index) => {
       const row = document.createElement("div");
-
       row.className = "lap-item";
 
       const label = document.createElement("span");
-
       label.textContent = `Lap ${index + 1}`;
 
       const time = document.createElement("span");
-
       time.className = "lap-time";
       time.textContent = formatTime(lap);
 
@@ -1134,10 +1167,8 @@
 
     history.unshift({
       name: settings.name.trim() || names[type],
-
       type,
       duration,
-
       completedAt: new Date().toISOString(),
     });
 
@@ -1157,11 +1188,9 @@
 
     if (history.length === 0) {
       const empty = document.createElement("div");
-
       empty.className = "empty-state";
 
       const title = document.createElement("strong");
-
       title.textContent = "Nothing here yet.";
 
       const description = document.createElement("span");
@@ -1169,7 +1198,6 @@
       description.textContent = "Your completed sessions will appear here.";
 
       empty.append(title, description);
-
       container.append(empty);
 
       return;
@@ -1181,21 +1209,17 @@
       }
 
       const row = document.createElement("div");
-
       row.className = "history-item";
 
       const details = document.createElement("div");
 
       const name = document.createElement("strong");
-
       name.textContent = session.name || "Untitled session";
 
       const meta = document.createElement("div");
-
       meta.className = "history-meta";
 
       const type = String(session.type || "timer");
-
       const date = new Date(session.completedAt);
 
       meta.textContent =
@@ -1203,20 +1227,17 @@
         date.toLocaleString();
 
       const duration = document.createElement("span");
-
       duration.className = "history-duration";
 
       duration.textContent = formatTime(Number(session.duration) || 0);
 
       details.append(name, meta);
-
       row.append(details, duration);
-
       container.append(row);
     });
   }
 
-  $("clear-history").addEventListener("click", async () => {
+  async function clearHistory() {
     if (!history.length) return;
 
     const accepted = await askConfirmation(
@@ -1229,38 +1250,554 @@
     history = [];
 
     writeStorage(HISTORY_KEY, history);
-
     renderHistory();
 
     showToast("Session history cleared.");
-  });
+  }
+
+  /* Picture-in-Picture */
+
+  function pipSupported() {
+    return "documentPictureInPicture" in window;
+  }
+
+  function updatePiPButton() {
+    const button = $("pip-button");
+
+    if (!button) return;
+
+    const active = Boolean(pipWindow && !pipWindow.closed);
+
+    button.hidden = !pipSupported();
+    button.disabled = pipOpening;
+
+    button.setAttribute("aria-pressed", String(active));
+
+    button.title = active ? "Close floating timer" : "Open floating timer";
+  }
+
+  function renderPiP() {
+    if (!pipWindow || pipWindow.closed) return;
+
+    const doc = pipWindow.document;
+
+    const get = (id) => doc.getElementById(id);
+
+    if (!get("pip-display")) return;
+
+    const value = mode === "stopwatch" ? currentElapsed() : remaining;
+
+    get("pip-display").textContent = formatTime(value, mode !== "stopwatch");
+
+    get("pip-session").textContent =
+      settings.name.trim() || defaultSessionName();
+
+    get("pip-mode").textContent =
+      mode === "focus"
+        ? phase === "focus"
+          ? "Focus"
+          : "Break"
+        : mode === "stopwatch"
+          ? "Stopwatch"
+          : "Timer";
+
+    get("pip-start").textContent = getStartLabel();
+
+    get("pip-progress").style.width = `${getProgress()}%`;
+
+    get("pip-progress-track").hidden = mode === "stopwatch";
+
+    get("pip-lap").hidden = mode !== "stopwatch";
+    get("pip-lap").disabled = !running;
+
+    get("pip-finish").hidden = mode !== "stopwatch";
+    get("pip-finish").disabled = !started;
+
+    get("pip-alarm").hidden = $("alarm-banner").hidden;
+  }
+
+  async function togglePiP() {
+    if (!pipSupported()) {
+      showToast("Floating timer is unavailable.");
+      return;
+    }
+
+    if (pipOpening) return;
+
+    if (pipWindow && !pipWindow.closed) {
+      pipWindow.close();
+      return;
+    }
+
+    pipOpening = true;
+    updatePiPButton();
+
+    try {
+      const floatingWindow =
+        await window.documentPictureInPicture.requestWindow({
+          width: 360,
+          height: 280,
+        });
+
+      pipWindow = floatingWindow;
+
+      const doc = floatingWindow.document;
+
+      doc.title = "Daytime";
+
+      const style = doc.createElement("style");
+
+      style.textContent = `
+        * {
+          box-sizing: border-box;
+        }
+
+        [hidden] {
+          display: none !important;
+        }
+
+        html {
+          color-scheme: light;
+        }
+
+        body {
+          margin: 0;
+          background: #f7f6f2;
+          color: #302f2b;
+          font-family: "Segoe UI", Arial, sans-serif;
+          -webkit-font-smoothing: antialiased;
+        }
+
+        .pip-shell {
+          min-height: 100vh;
+          padding: 18px;
+          display: flex;
+          flex-direction: column;
+          justify-content: center;
+          gap: 13px;
+        }
+
+        .pip-header {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+        }
+
+        .pip-brand {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 13px;
+          font-weight: 600;
+        }
+
+        .pip-brand svg {
+          width: 18px;
+          height: 18px;
+        }
+
+        #pip-mode {
+          font-size: 12px;
+          color: #94918a;
+        }
+
+        #pip-session {
+          text-align: center;
+          color: #77756e;
+          font-size: 13px;
+          overflow-wrap: anywhere;
+        }
+
+        #pip-display {
+          text-align: center;
+          font-size: clamp(32px, 15vw, 64px);
+          font-weight: 500;
+          letter-spacing: -2px;
+          line-height: 1.15;
+          font-variant-numeric: tabular-nums;
+        }
+
+        #pip-progress-track {
+          height: 5px;
+          border-radius: 10px;
+          background: #e3e0d9;
+          overflow: hidden;
+        }
+
+        #pip-progress {
+          height: 100%;
+          width: 0%;
+          background: #393d34;
+          border-radius: inherit;
+          transition: width 100ms linear;
+        }
+
+        .pip-controls {
+          display: flex;
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+
+        button {
+          appearance: none;
+          border: 1px solid #e3e0d9;
+          border-radius: 8px;
+          padding: 9px 14px;
+          background: #ffffff;
+          color: #302f2b;
+          font: inherit;
+          font-size: 12px;
+          cursor: pointer;
+          transition: background 150ms;
+        }
+
+        button:hover {
+          background: #eeece6;
+        }
+
+        button:active {
+          transform: scale(0.98);
+        }
+
+        button:disabled {
+          opacity: 0.45;
+          cursor: default;
+        }
+
+        #pip-start {
+          background: #393d34;
+          color: #ffffff;
+          border-color: #393d34;
+        }
+
+        #pip-start:hover {
+          background: #4b5144;
+        }
+
+        #pip-alarm {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 10px;
+          background: #ffffff;
+          border: 1px solid #e3e0d9;
+          border-radius: 8px;
+          font-size: 12px;
+        }
+      `;
+
+      doc.head.appendChild(style);
+
+      doc.body.innerHTML = `
+        <main class="pip-shell">
+          <header class="pip-header">
+            <div class="pip-brand">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="12" cy="12" r="9"></circle>
+                <path d="M12 7v5l3 2"></path>
+              </svg>
+              <span>Daytime</span>
+            </div>
+
+            <span id="pip-mode">Timer</span>
+          </header>
+
+          <div id="pip-session"></div>
+
+          <div id="pip-display">00:00:00</div>
+
+          <div id="pip-progress-track">
+            <div id="pip-progress"></div>
+          </div>
+
+          <div class="pip-controls">
+            <button id="pip-start" type="button">
+              Start timer
+            </button>
+
+            <button id="pip-reset" type="button">
+              Reset
+            </button>
+
+            <button id="pip-lap" type="button" hidden>
+              Lap
+            </button>
+
+            <button id="pip-finish" type="button" hidden>
+              Finish
+            </button>
+          </div>
+
+          <div id="pip-alarm" hidden>
+            <strong>Session complete.</strong>
+
+            <button id="pip-silence" type="button">
+              Dismiss
+            </button>
+          </div>
+        </main>
+      `;
+
+      doc.getElementById("pip-start").addEventListener("click", toggleSession);
+
+      doc.getElementById("pip-reset").addEventListener("click", reset);
+
+      doc.getElementById("pip-lap").addEventListener("click", addLap);
+
+      doc
+        .getElementById("pip-finish")
+        .addEventListener("click", finishStopwatch);
+
+      doc.getElementById("pip-silence").addEventListener("click", () => {
+        stopAlarm();
+        closeNotification();
+      });
+
+      floatingWindow.addEventListener(
+        "pagehide",
+        () => {
+          if (pipWindow === floatingWindow) {
+            pipWindow = null;
+          }
+
+          updatePiPButton();
+        },
+        {
+          once: true,
+        },
+      );
+
+      renderPiP();
+
+      console.info("[Daytime::PiP] Floating timer opened.");
+    } catch (error) {
+      console.error("[Daytime::PiP]", error);
+
+      if (pipWindow && !pipWindow.closed) {
+        pipWindow.close();
+      }
+
+      pipWindow = null;
+
+      showToast("Unable to open floating timer.");
+    } finally {
+      pipOpening = false;
+      updatePiPButton();
+    }
+  }
+
+  /* Event listeners */
+
+  function bindEvents() {
+    $("install-button")?.addEventListener("click", installApp);
+
+    $("pip-button")?.addEventListener("click", togglePiP);
+
+    $("start").addEventListener("click", toggleSession);
+
+    $("reset").addEventListener("click", reset);
+
+    $("lap").addEventListener("click", addLap);
+
+    $("finish").addEventListener("click", finishStopwatch);
+
+    $("silence").addEventListener("click", () => {
+      stopAlarm();
+      closeNotification();
+    });
+
+    $("enable-notifications")?.addEventListener("click", () =>
+      requestNotificationPermission(true),
+    );
+
+    $("confirm-cancel").addEventListener("click", () =>
+      resolveConfirmation(false),
+    );
+
+    $("confirm-accept").addEventListener("click", () =>
+      resolveConfirmation(true),
+    );
+
+    confirmDialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      resolveConfirmation(false);
+    });
+
+    $$(".tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        void switchMode(tab.dataset.mode);
+      });
+    });
+
+    $$("[data-duration]").forEach((button) => {
+      button.addEventListener("click", () => {
+        if (started) return;
+
+        settings.duration = clamp(button.dataset.duration, 1, 359999);
+
+        writeStorage(SETTINGS_KEY, settings);
+
+        reset();
+      });
+    });
+
+    $("setup-button").addEventListener("click", openSetup);
+
+    $("close-setup").addEventListener("click", closeSetup);
+
+    $("cancel-setup").addEventListener("click", closeSetup);
+
+    setupDialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeSetup();
+    });
+
+    $("auto-start").addEventListener("change", updateApplyButton);
+
+    $("setup-form").addEventListener("submit", applySettings);
+
+    $$("[data-step]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const input = $(button.dataset.step);
+
+        if (!input) return;
+
+        const change = Number(button.dataset.change);
+
+        input.value = clamp(
+          Number(input.value) + change,
+          Number(input.min),
+          Number(input.max),
+        );
+      });
+    });
+
+    $("ringtone-trigger").addEventListener("click", toggleSoundSelect);
+
+    $$("[data-sound]").forEach((button) => {
+      button.addEventListener("click", () => {
+        if (!Object.hasOwn(soundNames, button.dataset.sound)) {
+          return;
+        }
+
+        draftSound = button.dataset.sound;
+
+        updateSoundSelect();
+        closeSoundSelect();
+
+        $("ringtone-trigger").focus();
+      });
+    });
+
+    document.addEventListener("click", (event) => {
+      if (!$("ringtone-select").contains(event.target)) {
+        closeSoundSelect();
+      }
+    });
+
+    $("ringtone-select").addEventListener("keydown", (event) => {
+      const options = $$("[data-sound]");
+
+      const index = options.indexOf(document.activeElement);
+
+      if (event.key === "Escape") {
+        if (!$("ringtone-options").hidden) {
+          event.preventDefault();
+          event.stopPropagation();
+
+          closeSoundSelect();
+
+          $("ringtone-trigger").focus();
+        }
+      }
+
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+
+        $("ringtone-options").hidden = false;
+
+        $("ringtone-trigger").setAttribute("aria-expanded", "true");
+
+        const direction = event.key === "ArrowDown" ? 1 : -1;
+
+        const next =
+          index < 0 ? 0 : (index + direction + options.length) % options.length;
+
+        options[next]?.focus();
+      }
+    });
+
+    $("volume").addEventListener("input", updateVolume);
+
+    $("preview-sound").addEventListener("click", previewSound);
+
+    $("clear-history").addEventListener("click", clearHistory);
+
+    window.addEventListener("focus", () => {
+      tick();
+      updateNotificationSettings();
+      updateInstallButton();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      tick();
+      updateNotificationSettings();
+    });
+
+    window.addEventListener("storage", (event) => {
+      if (event.key === HISTORY_KEY || event.key === null) {
+        const saved = readStorage(HISTORY_KEY, []);
+
+        history = Array.isArray(saved) ? saved : [];
+
+        renderHistory();
+      }
+    });
+
+    window
+      .matchMedia("(display-mode: standalone)")
+      .addEventListener("change", (event) => {
+        installed = event.matches;
+        updateInstallButton();
+      });
+  }
 
   /* Initialization */
 
-  document.addEventListener("visibilitychange", () => {
-    tick();
+  function initialize() {
+    bindEvents();
+
+    $$(".tab").forEach((tab) => {
+      tab.setAttribute("aria-pressed", String(tab.dataset.mode === mode));
+    });
+
+    updateInstallButton();
+    updatePiPButton();
+
     updateNotificationSettings();
-  });
+    renderHistory();
 
-  window.addEventListener("storage", (event) => {
-    if (event.key === HISTORY_KEY || event.key === null) {
-      const saved = readStorage(HISTORY_KEY, []);
+    reset();
 
-      history = Array.isArray(saved) ? saved : [];
+    setInterval(tick, 100);
 
-      renderHistory();
-    }
-  });
+    void registerServiceWorker();
 
-  $$(".tab").forEach((tab) => {
-    tab.setAttribute("aria-pressed", String(tab.dataset.mode === mode));
-  });
+    console.info("[Daytime] Initialized.");
+  }
 
-  updateNotificationSettings();
-  renderHistory();
-  reset();
-
-  setInterval(tick, 100);
-
-  console.info("[Daytime] Initialized.");
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initialize, { once: true });
+  } else {
+    initialize();
+  }
 })();
