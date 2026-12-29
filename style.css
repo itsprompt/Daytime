@@ -971,6 +971,349 @@ input[type="range"]::-moz-range-thumb {
   .timer-footer {
     padding: 12px 18px;
   }
+
+  .music-panel,
+  .alarms-panel {
+    padding: 20px;
+  }
+
+  .alarm-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* Music & Alarms Panels */
+
+.music-panel,
+.alarms-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px 28px;
+  margin-bottom: 24px;
+}
+
+.alarms-view,
+.world-clock-view {
+  padding: 28px;
+}
+
+.world-clock-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 18px;
+}
+
+.world-clock-search {
+  position: relative;
+  flex: 1;
+  min-width: 200px;
+}
+
+.world-clock-form input[type="text"] {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.world-clock-suggestions {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(48, 47, 43, 0.08);
+  z-index: 20;
+  padding: 4px;
+}
+
+.world-clock-suggestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.world-clock-suggestion:hover {
+  background: var(--surface-hover);
+}
+
+.world-clock-suggestion-region {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.world-clock-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.world-clock-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color var(--transition), background var(--transition);
+}
+
+.world-clock-item:hover {
+  border-color: var(--border-hover);
+  background: var(--surface-muted);
+}
+
+.world-clock-city {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.world-clock-date {
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.world-clock-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.world-clock-time {
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.soundtrack-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.soundtrack-header h3 {
+  margin: 0;
+}
+
+.music-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--secondary);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+
+.eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.eq-bars span {
+  width: 2.5px;
+  height: 4px;
+  background: var(--muted);
+  border-radius: 2px;
+  transition: height 150ms ease, background 150ms ease;
+}
+
+.eq-bars.playing span {
+  background: var(--success);
+  animation: eq-bounce 0.9s ease-in-out infinite;
+}
+
+.eq-bars.playing span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.eq-bars.playing span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+.eq-bars.playing span:nth-child(4) {
+  animation-delay: 0.15s;
+}
+
+@keyframes eq-bounce {
+  0%,
+  100% {
+    height: 4px;
+  }
+  50% {
+    height: 12px;
+  }
+}
+
+.music-genres {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 14px 0 16px;
+}
+
+.genre-pill {
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.genre-pill:hover {
+  border-color: var(--border-hover);
+  color: var(--text);
+}
+
+.genre-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.music-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.music-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+
+.music-volume input[type="range"] {
+  accent-color: var(--accent);
+  width: 120px;
+}
+
+.alarm-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 18px;
+}
+
+.alarm-form input[type="time"],
+.alarm-form input[type="text"],
+.alarm-form select {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.alarm-form input[type="text"] {
+  flex: 1;
+  min-width: 160px;
+}
+
+.alarm-repeat-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--secondary);
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.alarm-banner-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.alarms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.alarm-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color var(--transition), background var(--transition);
+}
+
+.alarm-item:hover {
+  border-color: var(--border-hover);
+  background: var(--surface-muted);
+}
+
+.alarm-item.disabled {
+  opacity: 0.6;
+}
+
+.alarm-info {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.alarm-time-display {
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.alarm-meta {
+  font-size: 13px;
+  color: var(--secondary);
+}
+
+.alarm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {

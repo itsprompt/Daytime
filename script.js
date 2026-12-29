@@ -897,7 +897,7 @@
   /* Timer modes */
 
   async function switchMode(nextMode) {
-    if (!["timer", "stopwatch", "focus"].includes(nextMode)) {
+    if (!["timer", "stopwatch", "focus", "alarms", "world-clock"].includes(nextMode)) {
       return;
     }
 
@@ -923,7 +923,19 @@
       tab.setAttribute("aria-pressed", String(active));
     });
 
-    reset();
+    const timerContent = document.querySelector(".timer-content");
+    const alarmsView = $("alarms-view");
+    const worldClockView = $("world-clock-view");
+    const isAlarms = mode === "alarms";
+    const isWorldClock = mode === "world-clock";
+
+    if (timerContent) timerContent.hidden = isAlarms || isWorldClock;
+    if (alarmsView) alarmsView.hidden = !isAlarms;
+    if (worldClockView) worldClockView.hidden = !isWorldClock;
+
+    if (!isAlarms && !isWorldClock) {
+      reset();
+    }
   }
 
   /* Setup dialog */
@@ -1313,6 +1325,11 @@
     get("pip-finish").hidden = mode !== "stopwatch";
     get("pip-finish").disabled = !started;
 
+    const pipMusic = get("pip-music");
+    if (pipMusic) {
+      pipMusic.textContent = getMusicLabel();
+    }
+
     get("pip-alarm").hidden = $("alarm-banner").hidden;
   }
 
@@ -1535,6 +1552,10 @@
             <button id="pip-finish" type="button" hidden>
               Finish
             </button>
+
+            <button id="pip-music" type="button">
+              Start music
+            </button>
           </div>
 
           <div id="pip-alarm" hidden>
@@ -1556,6 +1577,10 @@
       doc
         .getElementById("pip-finish")
         .addEventListener("click", finishStopwatch);
+
+      doc.getElementById("pip-music").addEventListener("click", () => {
+        void toggleMusic();
+      });
 
       doc.getElementById("pip-silence").addEventListener("click", () => {
         stopAlarm();
@@ -1771,6 +1796,821 @@
       });
   }
 
+  /* Music player */
+
+  const MUSIC_STORAGE_KEY = "daytime.music.v1";
+
+  const musicState = {
+    playing: false,
+    hasStarted: false,
+    genre: "chill",
+    volume: 60,
+    step: 0,
+    timerId: null,
+    gainNode: null,
+    ...readStorage(MUSIC_STORAGE_KEY, {}),
+  };
+
+  function saveMusicState() {
+    writeStorage(MUSIC_STORAGE_KEY, {
+      genre: musicState.genre,
+      volume: musicState.volume,
+    });
+  }
+
+  function ensureMusicGain() {
+    if (!audioContext) return null;
+    if (!musicState.gainNode) {
+      musicState.gainNode = audioContext.createGain();
+      musicState.gainNode.connect(audioContext.destination);
+    }
+    const level = Math.max(0, Math.min(1, musicState.volume / 100));
+    musicState.gainNode.gain.setTargetAtTime(level, audioContext.currentTime, 0.03);
+    return musicState.gainNode;
+  }
+
+  function playMusicNote(freq, duration, type = "sine", gainScale = 0.25, delay = 0) {
+    if (!audioContext || !musicState.gainNode) return;
+    const now = audioContext.currentTime + delay;
+    const osc = audioContext.createOscillator();
+    const env = audioContext.createGain();
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.exponentialRampToValueAtTime(gainScale, now + 0.02);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(env);
+    env.connect(musicState.gainNode);
+
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  function playKick(delay = 0) {
+    if (!audioContext || !musicState.gainNode) return;
+    const now = audioContext.currentTime + delay;
+    const osc = audioContext.createOscillator();
+    const env = audioContext.createGain();
+
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.12);
+
+    env.gain.setValueAtTime(0.55, now);
+    env.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+    osc.connect(env);
+    env.connect(musicState.gainNode);
+    osc.start(now);
+    osc.stop(now + 0.2);
+  }
+
+  function playHiHat(delay = 0, gainScale = 0.08) {
+    if (!audioContext || !musicState.gainNode) return;
+    const bufferSize = audioContext.sampleRate * 0.04;
+    const buffer = audioContext.createBuffer(1, bufferSize, audioContext.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const noise = audioContext.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = audioContext.createBiquadFilter();
+    filter.type = "highpass";
+    filter.frequency.value = 6500;
+
+    const env = audioContext.createGain();
+    const now = audioContext.currentTime + delay;
+    env.gain.setValueAtTime(gainScale, now);
+    env.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+
+    noise.connect(filter);
+    filter.connect(env);
+    env.connect(musicState.gainNode);
+    noise.start(now);
+  }
+
+  function stepMusic() {
+    if (!musicState.playing) return;
+    ensureMusicGain();
+    const s = musicState.step;
+
+    if (musicState.genre === "disco") {
+      // 118 BPM 16th-note groove
+      const bassNotes = [110, 110, 220, 110, 130.81, 130.81, 261.63, 146.83];
+      if (s % 4 === 0) playKick();
+      if (s % 4 === 2) playHiHat(0, 0.12);
+      if (s % 2 === 1) playHiHat(0, 0.05);
+
+      const bass = bassNotes[Math.floor(s / 2) % bassNotes.length];
+      if (s % 2 === 0) {
+        playMusicNote(bass, 0.16, "sawtooth", 0.14);
+      }
+      if (s % 8 === 2 || s % 8 === 6) {
+        [440, 523.25, 659.25].forEach((n) => playMusicNote(n, 0.12, "triangle", 0.09));
+      }
+    } else if (musicState.genre === "chill") {
+      // 75 BPM 8th-note lo-fi chords
+      const chords = [
+        [261.63, 329.63, 392.0, 493.88], // Cmaj7
+        [220.0, 261.63, 329.63, 392.0],  // Am7
+        [174.61, 220.0, 261.63, 349.23], // Fmaj7
+        [196.0, 246.94, 293.66, 392.0],  // G6
+      ];
+      if (s % 8 === 0) {
+        const chord = chords[Math.floor(s / 8) % chords.length];
+        chord.forEach((n, idx) => playMusicNote(n, 2.2, "sine", 0.1, idx * 0.03));
+      }
+      if (s % 4 === 0) playKick();
+      if (s % 8 === 4) playHiHat(0, 0.06);
+    } else if (musicState.genre === "work") {
+      // 100 BPM steady focus arpeggio
+      const arp = [261.63, 329.63, 392.0, 523.25, 392.0, 329.63, 293.66, 392.0];
+      const note = arp[s % arp.length];
+      playMusicNote(note, 0.28, "triangle", 0.14);
+      if (s % 4 === 0) playMusicNote(130.81, 0.45, "sine", 0.16);
+    } else if (musicState.genre === "relax") {
+      // 55 BPM ambient pad + gentle chimes
+      const pads = [
+        [220.0, 277.18, 329.63],
+        [196.0, 246.94, 293.66],
+        [174.61, 220.0, 261.63],
+      ];
+      if (s % 4 === 0) {
+        const pad = pads[Math.floor(s / 4) % pads.length];
+        pad.forEach((n) => playMusicNote(n, 4.0, "sine", 0.09));
+      }
+      const chimes = [523.25, 587.33, 659.25, 783.99, 880.0];
+      if (s % 3 === 1) {
+        const chime = chimes[s % chimes.length];
+        playMusicNote(chime, 1.8, "sine", 0.07);
+      }
+    } else if (musicState.genre === "lofi") {
+      // 72 BPM Lo-Fi Beats
+      const chords = [
+        [293.66, 349.23, 440.0, 523.25], // Dm7
+        [246.94, 293.66, 349.23, 440.0], // Bm7b5
+        [261.63, 329.63, 392.0, 493.88], // Cmaj7
+      ];
+      if (s % 8 === 0) {
+        const chord = chords[Math.floor(s / 8) % chords.length];
+        chord.forEach((n, i) => playMusicNote(n, 2.5, "triangle", 0.08, i * 0.04));
+      }
+      if (s % 4 === 0) playKick();
+      if (s % 4 === 2) playHiHat(0, 0.07);
+    } else if (musicState.genre === "jazz") {
+      // 85 BPM Late Night Jazz
+      const walkingBass = [130.81, 164.81, 196.0, 220.0, 174.61, 220.0, 261.63, 196.0];
+      playMusicNote(walkingBass[s % walkingBass.length], 0.35, "sine", 0.18);
+      if (s % 4 === 1) {
+        [329.63, 392.0, 493.88, 587.33].forEach((n) => playMusicNote(n, 0.45, "triangle", 0.07));
+      }
+      if (s % 2 === 0) playHiHat(0, 0.05);
+    } else if (musicState.genre === "synthwave") {
+      // 105 BPM Synthwave
+      const bass = [110, 110, 110, 110, 87.31, 87.31, 98.0, 98.0];
+      playMusicNote(bass[Math.floor(s / 2) % bass.length], 0.22, "sawtooth", 0.13);
+      if (s % 4 === 0) playKick();
+      if (s % 4 === 2) playHiHat(0, 0.1);
+      if (s % 8 === 0 || s % 8 === 3 || s % 8 === 6) {
+        const lead = [440, 523.25, 659.25, 587.33];
+        playMusicNote(lead[s % lead.length], 0.3, "sawtooth", 0.08);
+      }
+    } else if (musicState.genre === "ambient") {
+      // 48 BPM Deep Ambient
+      const drones = [
+        [130.81, 196.0, 261.63],
+        [146.83, 220.0, 293.66],
+      ];
+      if (s % 4 === 0) {
+        const d = drones[Math.floor(s / 4) % drones.length];
+        d.forEach((n) => playMusicNote(n, 4.8, "sine", 0.1));
+      }
+    } else if (musicState.genre === "acoustic") {
+      // 92 BPM Acoustic Folk
+      const pluck = [196.0, 246.94, 293.66, 392.0, 293.66, 246.94];
+      playMusicNote(pluck[s % pluck.length], 0.4, "triangle", 0.15);
+      if (s % 6 === 0) playMusicNote(98.0, 0.8, "sine", 0.16);
+    } else if (musicState.genre === "rain") {
+      // 65 BPM Rainy Day
+      playHiHat(0, 0.035);
+      if (s % 6 === 0) {
+        const keys = [329.63, 392.0, 493.88, 523.25];
+        playMusicNote(keys[(s / 6) % keys.length], 2.0, "sine", 0.09);
+      }
+    } else if (musicState.genre === "classical") {
+      // 80 BPM Classical Piano
+      const alberti = [261.63, 392.0, 329.63, 392.0, 293.66, 440.0, 349.23, 440.0];
+      playMusicNote(alberti[s % alberti.length], 0.35, "sine", 0.15);
+      if (s % 8 === 0) playMusicNote(523.25, 0.9, "sine", 0.12);
+    } else if (musicState.genre === "bossa") {
+      // 110 BPM Bossa Nova
+      if (s % 8 === 0 || s % 8 === 3 || s % 8 === 6) playKick();
+      if (s % 2 === 0) playHiHat(0, 0.06);
+      if (s % 8 === 0 || s % 8 === 4) {
+        [261.63, 329.63, 392.0, 493.88].forEach((n) => playMusicNote(n, 0.45, "triangle", 0.08));
+      }
+    } else if (musicState.genre === "meditation") {
+      // 45 BPM Meditation Bowls
+      if (s % 4 === 0) {
+        const bowls = [256.0, 288.0, 384.0];
+        const freq = bowls[(s / 4) % bowls.length];
+        playMusicNote(freq, 4.5, "sine", 0.14);
+        playMusicNote(freq * 2, 3.0, "sine", 0.05);
+      }
+    } else if (musicState.genre === "upbeat") {
+      // 122 BPM Upbeat Pop
+      const notes = [261.63, 329.63, 392.0, 523.25];
+      if (s % 4 === 0) playKick();
+      if (s % 4 === 2) playHiHat(0, 0.11);
+      playMusicNote(notes[s % notes.length], 0.18, "triangle", 0.13);
+    }
+
+    musicState.step = (s + 1) % 64;
+  }
+
+  function getGenreIntervalMs(genre) {
+    switch (genre) {
+      case "disco":
+        return 127;
+      case "chill":
+        return 400;
+      case "work":
+        return 300;
+      case "relax":
+        return 1090;
+      case "lofi":
+        return 416;
+      case "jazz":
+        return 352;
+      case "synthwave":
+        return 285;
+      case "ambient":
+        return 1250;
+      case "acoustic":
+        return 326;
+      case "rain":
+        return 461;
+      case "classical":
+        return 375;
+      case "bossa":
+        return 272;
+      case "meditation":
+        return 1333;
+      case "upbeat":
+        return 245;
+      default:
+        return 400;
+    }
+  }
+
+  function startMusicLoop() {
+    clearInterval(musicState.timerId);
+    musicState.step = 0;
+    stepMusic();
+    musicState.timerId = setInterval(stepMusic, getGenreIntervalMs(musicState.genre));
+  }
+
+  function getMusicLabel() {
+    if (musicState.playing) return "Pause music";
+    return musicState.hasStarted ? "Resume music" : "Start music";
+  }
+
+  function renderMusicUI() {
+    const mainToggleBtn = $("main-music-toggle");
+    const eqBars = $("eq-bars");
+    const nowPlaying = $("music-now-playing");
+    const volumeInput = $("music-volume");
+
+    if (mainToggleBtn) {
+      mainToggleBtn.textContent = getMusicLabel();
+    }
+    if (eqBars) {
+      eqBars.classList.toggle("playing", musicState.playing);
+    }
+    if (nowPlaying) {
+      const label = musicState.genre.charAt(0).toUpperCase() + musicState.genre.slice(1);
+      nowPlaying.textContent = musicState.playing ? `Playing · ${label}` : "Paused";
+    }
+    if (volumeInput) {
+      volumeInput.value = String(musicState.volume);
+    }
+
+    $$(".genre-pill").forEach((pill) => {
+      const active = pill.dataset.genre === musicState.genre;
+      pill.classList.toggle("active", active);
+      pill.setAttribute("aria-pressed", String(active));
+    });
+
+    renderPiP();
+  }
+
+  async function toggleMusic() {
+    if (musicState.playing) {
+      musicState.playing = false;
+      clearInterval(musicState.timerId);
+      musicState.timerId = null;
+      renderMusicUI();
+      return;
+    }
+
+    const ready = await initializeAudio();
+    if (!ready) {
+      showToast("Audio is unavailable in this browser.");
+      return;
+    }
+
+    musicState.playing = true;
+    musicState.hasStarted = true;
+    startMusicLoop();
+    renderMusicUI();
+  }
+
+  function stopMusicPreview() {
+    if (!musicState.hasStarted) {
+      musicState.playing = false;
+      clearInterval(musicState.timerId);
+      musicState.timerId = null;
+    }
+    const stopBtn = $("music-preview-stop");
+    if (stopBtn) stopBtn.hidden = true;
+    renderMusicUI();
+  }
+
+  async function previewMusicGenre(genre) {
+    setMusicGenre(genre);
+    if (musicState.playing) return;
+
+    const ready = await initializeAudio();
+    if (!ready) return;
+
+    clearInterval(musicState.timerId);
+    musicState.playing = true;
+    startMusicLoop();
+
+    const stopBtn = $("music-preview-stop");
+    if (stopBtn) stopBtn.hidden = false;
+  }
+
+  function setMusicGenre(genre) {
+    musicState.genre = genre;
+    saveMusicState();
+    if (musicState.playing) {
+      startMusicLoop();
+    }
+    renderMusicUI();
+  }
+
+  /* Alarms */
+
+  const ALARM_RINGTONE_LABELS = {
+    sunrise: "Sunrise Harp",
+    rooster: "Morning Call",
+    radar: "Radar Sweep",
+    marimba: "Marimba Wake",
+    urgent: "Urgent Beep",
+  };
+
+  function playAlarmRingtone(ringtone = "sunrise") {
+    const play = (freq, dur, offset = 0, type = "sine") => {
+      tone(freq, dur, offset, type, Math.max(settings.volume, 70));
+    };
+
+    switch (ringtone) {
+      case "sunrise":
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => play(f, 0.55, i * 0.14, "sine"));
+        break;
+      case "rooster":
+        play(783.99, 0.18, 0, "triangle");
+        play(987.77, 0.18, 0.2, "triangle");
+        play(1174.66, 0.35, 0.4, "triangle");
+        play(1567.98, 0.5, 0.78, "triangle");
+        break;
+      case "radar":
+        for (let i = 0; i < 3; i++) {
+          play(1320, 0.15, i * 0.25, "sine");
+        }
+        break;
+      case "marimba":
+        [440, 554.37, 659.25, 554.37, 880].forEach((f, i) => play(f, 0.25, i * 0.15, "triangle"));
+        break;
+      case "urgent":
+        for (let i = 0; i < 4; i++) {
+          play(1480, 0.1, i * 0.16, "square");
+        }
+        break;
+      default:
+        playRingtone();
+    }
+  }
+
+  const ALARMS_STORAGE_KEY = "daytime.alarms.v1";
+  let alarms = readStorage(ALARMS_STORAGE_KEY, []);
+  let activeAlarmTimer = null;
+  let snoozedAlarm = null;
+
+  function saveAlarms() {
+    writeStorage(ALARMS_STORAGE_KEY, alarms);
+  }
+
+  function renderAlarms() {
+    const list = $("alarms-list");
+    if (!list) return;
+
+    if (alarms.length === 0) {
+      list.innerHTML = `<p class="empty-state">No alarms set.</p>`;
+      return;
+    }
+
+    const sorted = [...alarms].sort((a, b) => a.time.localeCompare(b.time));
+    list.innerHTML = "";
+
+    for (const alarm of sorted) {
+      const item = document.createElement("div");
+      item.className = `alarm-item${alarm.enabled ? "" : " disabled"}`;
+
+      const info = document.createElement("div");
+      info.className = "alarm-info";
+
+      const timeEl = document.createElement("span");
+      timeEl.className = "alarm-time-display";
+      timeEl.textContent = alarm.time;
+
+      const meta = document.createElement("span");
+      meta.className = "alarm-meta";
+      const labelText = alarm.label ? alarm.label : "Alarm";
+      const ringtoneLabel = ALARM_RINGTONE_LABELS[alarm.ringtone] || "Sunrise Harp";
+      meta.textContent = `${labelText} · ${ringtoneLabel} · ${alarm.repeat ? "Daily" : "Once"}`;
+
+      info.append(timeEl, meta);
+
+      const actions = document.createElement("div");
+      actions.className = "alarm-actions";
+
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "button subtle";
+      toggleBtn.textContent = alarm.enabled ? "On" : "Off";
+      toggleBtn.addEventListener("click", () => {
+        alarm.enabled = !alarm.enabled;
+        alarm.lastTriggeredDate = null;
+        saveAlarms();
+        renderAlarms();
+      });
+
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "button subtle";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.addEventListener("click", () => {
+        alarms = alarms.filter((a) => a.id !== alarm.id);
+        saveAlarms();
+        renderAlarms();
+      });
+
+      actions.append(toggleBtn, deleteBtn);
+      item.append(info, actions);
+      list.appendChild(item);
+    }
+  }
+
+  async function triggerScheduledAlarm(title, timeText, ringtone = "sunrise") {
+    const banner = $("alarm-ringing-banner");
+    const titleEl = $("alarm-ringing-title");
+    const timeEl = $("alarm-ringing-time");
+
+    if (titleEl) titleEl.textContent = title || "Alarm";
+    if (timeEl) timeEl.textContent = `Scheduled for ${timeText}`;
+    if (banner) {
+      banner.dataset.ringtone = ringtone;
+      banner.hidden = false;
+    }
+
+    await initializeAudio();
+    clearInterval(activeAlarmTimer);
+    playAlarmRingtone(ringtone);
+    activeAlarmTimer = setInterval(() => playAlarmRingtone(ringtone), 2200);
+
+    if ("Notification" in window && Notification.permission === "granted") {
+      new Notification(title || "Daytime Alarm", {
+        body: `Alarm for ${timeText}`,
+        icon: "favicon.svg",
+      });
+    }
+  }
+
+  function dismissScheduledAlarm() {
+    clearInterval(activeAlarmTimer);
+    activeAlarmTimer = null;
+    stopSounds();
+    const banner = $("alarm-ringing-banner");
+    if (banner) banner.hidden = true;
+  }
+
+  function snoozeScheduledAlarm() {
+    const titleEl = $("alarm-ringing-title");
+    const banner = $("alarm-ringing-banner");
+    const label = titleEl ? titleEl.textContent : "Alarm";
+    const ringtone = banner?.dataset.ringtone || "sunrise";
+    dismissScheduledAlarm();
+    snoozedAlarm = {
+      label,
+      ringtone,
+      triggerAt: Date.now() + 5 * 60 * 1000,
+    };
+    showToast("Alarm snoozed for 5 minutes.");
+  }
+
+  function checkAlarms() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    const currentTime = `${hh}:${mm}`;
+    const todayStr = now.toISOString().slice(0, 10);
+
+    if (snoozedAlarm && Date.now() >= snoozedAlarm.triggerAt) {
+      const { label, ringtone } = snoozedAlarm;
+      snoozedAlarm = null;
+      void triggerScheduledAlarm(`${label} (Snoozed)`, currentTime, ringtone);
+    }
+
+    let changed = false;
+    for (const alarm of alarms) {
+      if (!alarm.enabled) continue;
+      if (alarm.time === currentTime && alarm.lastTriggeredDate !== todayStr) {
+        alarm.lastTriggeredDate = todayStr;
+        if (!alarm.repeat) {
+          alarm.enabled = false;
+        }
+        changed = true;
+        void triggerScheduledAlarm(alarm.label || "Alarm", alarm.time, alarm.ringtone);
+      }
+    }
+
+    if (changed) {
+      saveAlarms();
+      renderAlarms();
+    }
+  }
+
+  function initMusicAndAlarms() {
+    renderMusicUI();
+    renderAlarms();
+
+    $("main-music-toggle")?.addEventListener("click", () => {
+      void toggleMusic();
+    });
+
+    $$(".genre-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        void previewMusicGenre(pill.dataset.genre);
+      });
+    });
+
+    $("music-preview-stop")?.addEventListener("click", stopMusicPreview);
+
+    let alarmPreviewInterval = null;
+    $("alarm-ringtone-preview")?.addEventListener("click", async () => {
+      const ringtone = $("alarm-ringtone")?.value || "sunrise";
+      const ready = await initializeAudio();
+      if (!ready) {
+        showToast("Audio is unavailable in this browser.");
+        return;
+      }
+      stopSounds();
+      clearInterval(alarmPreviewInterval);
+      playAlarmRingtone(ringtone);
+      alarmPreviewInterval = setInterval(() => playAlarmRingtone(ringtone), 2200);
+      const stopBtn = $("alarm-ringtone-stop");
+      if (stopBtn) stopBtn.hidden = false;
+    });
+
+    $("alarm-ringtone-stop")?.addEventListener("click", () => {
+      clearInterval(alarmPreviewInterval);
+      alarmPreviewInterval = null;
+      stopSounds();
+      const stopBtn = $("alarm-ringtone-stop");
+      if (stopBtn) stopBtn.hidden = true;
+    });
+
+    $("music-volume")?.addEventListener("input", (event) => {
+      musicState.volume = clamp(event.target.value, 0, 100);
+      saveMusicState();
+      if (musicState.playing) {
+        ensureMusicGain();
+      }
+    });
+
+    $("alarm-form")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const timeInput = $("alarm-time");
+      const labelInput = $("alarm-label");
+      const ringtoneInput = $("alarm-ringtone");
+      const repeatInput = $("alarm-repeat");
+
+      if (!timeInput || !timeInput.value) return;
+
+      alarms.push({
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        time: timeInput.value,
+        label: labelInput ? labelInput.value.trim() : "",
+        ringtone: ringtoneInput ? ringtoneInput.value : "sunrise",
+        repeat: repeatInput ? repeatInput.checked : false,
+        enabled: true,
+        lastTriggeredDate: null,
+      });
+
+      saveAlarms();
+      renderAlarms();
+
+      if (labelInput) labelInput.value = "";
+      showToast(`Alarm set for ${timeInput.value}.`);
+    });
+
+    $("alarm-dismiss")?.addEventListener("click", dismissScheduledAlarm);
+    $("alarm-snooze")?.addEventListener("click", snoozeScheduledAlarm);
+
+    setInterval(() => {
+      checkAlarms();
+      updateWorldClockTimes();
+    }, 1000);
+  }
+
+  /* World Clock */
+
+  const WORLD_CLOCK_KEY = "daytime.worldclock.v1";
+  const DEFAULT_CITIES = [
+    { tz: "Europe/London", label: "London" },
+    { tz: "America/New_York", label: "New York" },
+    { tz: "Asia/Tokyo", label: "Tokyo" },
+  ];
+  let worldClocks = readStorage(WORLD_CLOCK_KEY, DEFAULT_CITIES);
+
+  function saveWorldClocks() {
+    writeStorage(WORLD_CLOCK_KEY, worldClocks);
+  }
+
+  function formatCityTime(tz) {
+    const now = new Date();
+    const time = new Intl.DateTimeFormat(undefined, {
+      timeZone: tz,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).format(now);
+    const date = new Intl.DateTimeFormat(undefined, {
+      timeZone: tz,
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    }).format(now);
+    return { time, date };
+  }
+
+  function renderWorldClock() {
+    const list = $("world-clock-list");
+    if (!list) return;
+
+    if (worldClocks.length === 0) {
+      list.innerHTML = `<p class="empty-state">No cities added.</p>`;
+      return;
+    }
+
+    list.innerHTML = "";
+    for (const city of worldClocks) {
+      const { time, date } = formatCityTime(city.tz);
+      const item = document.createElement("div");
+      item.className = "world-clock-item";
+      item.dataset.tz = city.tz;
+
+      const left = document.createElement("div");
+      const nameEl = document.createElement("div");
+      nameEl.className = "world-clock-city";
+      nameEl.textContent = city.label;
+
+      const dateEl = document.createElement("div");
+      dateEl.className = "world-clock-date";
+      dateEl.textContent = date;
+      left.append(nameEl, dateEl);
+
+      const right = document.createElement("div");
+      right.className = "world-clock-right";
+
+      const timeEl = document.createElement("span");
+      timeEl.className = "world-clock-time";
+      timeEl.textContent = time;
+
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "button subtle";
+      removeBtn.textContent = "Remove";
+      removeBtn.addEventListener("click", () => {
+        worldClocks = worldClocks.filter((c) => c.tz !== city.tz);
+        saveWorldClocks();
+        renderWorldClock();
+      });
+
+      right.append(timeEl, removeBtn);
+      item.append(left, right);
+      list.appendChild(item);
+    }
+  }
+
+  function updateWorldClockTimes() {
+    if (mode !== "world-clock") return;
+    $$(".world-clock-item").forEach((item) => {
+      const tz = item.dataset.tz;
+      if (!tz) return;
+      const { time, date } = formatCityTime(tz);
+      const timeEl = item.querySelector(".world-clock-time");
+      const dateEl = item.querySelector(".world-clock-date");
+      if (timeEl) timeEl.textContent = time;
+      if (dateEl) dateEl.textContent = date;
+    });
+  }
+
+  function initWorldClock() {
+    const input = $("world-clock-input");
+    const suggestions = $("world-clock-suggestions");
+    const allCities = [];
+
+    if (typeof Intl.supportedValuesOf === "function") {
+      for (const tz of Intl.supportedValuesOf("timeZone")) {
+        const parts = tz.split("/");
+        const city = parts[parts.length - 1].replace(/_/g, " ");
+        const region = parts.slice(0, -1).join(" / ").replace(/_/g, " ");
+        allCities.push({ tz, label: city, region, search: `${city} ${region}`.toLowerCase() });
+      }
+    }
+
+    function addCity(cityObj) {
+      if (worldClocks.some((c) => c.tz === cityObj.tz)) {
+        showToast("City already added.");
+        return;
+      }
+      worldClocks.push({ tz: cityObj.tz, label: cityObj.label });
+      saveWorldClocks();
+      renderWorldClock();
+      if (input) input.value = "";
+      if (suggestions) suggestions.hidden = true;
+    }
+
+    function renderSuggestions(query) {
+      if (!suggestions) return;
+      const q = query.trim().toLowerCase();
+      const matches = (q
+        ? allCities.filter((c) => c.search.includes(q))
+        : allCities
+      ).slice(0, 30);
+
+      if (matches.length === 0) {
+        suggestions.hidden = true;
+        return;
+      }
+
+      suggestions.innerHTML = "";
+      for (const c of matches) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "world-clock-suggestion";
+        btn.innerHTML = `<span>${c.label}</span><span class="world-clock-suggestion-region">${c.region}</span>`;
+        btn.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          addCity(c);
+        });
+        suggestions.appendChild(btn);
+      }
+      suggestions.hidden = false;
+    }
+
+    input?.addEventListener("focus", () => renderSuggestions(input.value));
+    input?.addEventListener("input", () => renderSuggestions(input.value));
+    input?.addEventListener("blur", () => {
+      setTimeout(() => {
+        if (suggestions) suggestions.hidden = true;
+      }, 120);
+    });
+
+    renderWorldClock();
+    $("world-clock-form")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!input || !input.value.trim()) return;
+      const q = input.value.trim().toLowerCase();
+      const match = allCities.find((c) => c.search.includes(q));
+      if (!match) {
+        showToast("City not found. Choose one from the list.");
+        return;
+      }
+      addCity(match);
+    });
+  }
+
   /* Initialization */
 
   function initialize() {
@@ -1785,6 +2625,8 @@
 
     updateNotificationSettings();
     renderHistory();
+    initMusicAndAlarms();
+    initWorldClock();
 
     reset();
 

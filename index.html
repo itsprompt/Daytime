@@ -108,6 +108,14 @@
           <button class="tab" data-mode="focus" aria-pressed="false">
             Focus
           </button>
+
+          <button class="tab" data-mode="alarms" aria-pressed="false">
+            Alarms
+          </button>
+
+          <button class="tab" data-mode="world-clock" aria-pressed="false">
+            World Clock
+          </button>
         </nav>
 
         <div class="timer-content">
@@ -175,6 +183,10 @@
             <button id="lap" class="button" hidden>Lap</button>
 
             <button id="finish" class="button" hidden>Finish</button>
+
+            <button id="main-music-toggle" class="button" type="button">
+              Start music
+            </button>
           </div>
 
           <div id="alarm-banner" class="alarm-banner" hidden>
@@ -187,6 +199,158 @@
           </div>
 
           <div id="laps" class="laps" hidden></div>
+        </div>
+
+        <div id="alarms-view" class="alarms-view" hidden>
+          <form id="alarm-form" class="alarm-form">
+            <input
+              id="alarm-time"
+              type="time"
+              required
+              aria-label="Alarm time"
+            />
+            <input
+              id="alarm-label"
+              type="text"
+              placeholder="Label (e.g., Stretch break)"
+              maxlength="40"
+              aria-label="Alarm label"
+            />
+            <select id="alarm-ringtone" aria-label="Alarm ringtone">
+              <option value="sunrise">Sunrise Harp</option>
+              <option value="rooster">Morning Call</option>
+              <option value="radar">Radar Sweep</option>
+              <option value="marimba">Marimba Wake</option>
+              <option value="urgent">Urgent Beep</option>
+            </select>
+            <button
+              id="alarm-ringtone-preview"
+              type="button"
+              class="button subtle"
+              title="Preview ringtone"
+            >
+              Preview
+            </button>
+            <button
+              id="alarm-ringtone-stop"
+              type="button"
+              class="button subtle"
+              title="Stop preview"
+              hidden
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </svg>
+              Stop
+            </button>
+            <label class="alarm-repeat-label">
+              <input id="alarm-repeat" type="checkbox" />
+              <span>Daily</span>
+            </label>
+            <button type="submit" class="button primary">Add alarm</button>
+          </form>
+
+          <div id="alarm-ringing-banner" class="alarm-banner" hidden>
+            <div>
+              <strong id="alarm-ringing-title">Alarm</strong>
+              <p id="alarm-ringing-time">It's time.</p>
+            </div>
+            <div class="alarm-banner-actions">
+              <button id="alarm-snooze" class="button" type="button">
+                Snooze 5m
+              </button>
+              <button id="alarm-dismiss" class="button primary" type="button">
+                Dismiss
+              </button>
+            </div>
+          </div>
+
+          <div id="alarms-list" class="alarms-list"></div>
+        </div>
+
+        <div id="alarms-view" class="alarms-view" hidden>
+          <form id="alarm-form" class="alarm-form">
+            <input
+              id="alarm-time"
+              type="time"
+              required
+              aria-label="Alarm time"
+            />
+            <input
+              id="alarm-label"
+              type="text"
+              placeholder="Label (e.g., Stretch break)"
+              maxlength="40"
+              aria-label="Alarm label"
+            />
+            <select id="alarm-ringtone" aria-label="Alarm ringtone">
+              <option value="sunrise">Sunrise Harp</option>
+              <option value="rooster">Morning Call</option>
+              <option value="radar">Radar Sweep</option>
+              <option value="marimba">Marimba Wake</option>
+              <option value="urgent">Urgent Beep</option>
+            </select>
+            <button
+              id="alarm-ringtone-preview"
+              type="button"
+              class="button subtle"
+              title="Preview ringtone"
+            >
+              Preview
+            </button>
+            <button
+              id="alarm-ringtone-stop"
+              type="button"
+              class="button subtle"
+              title="Stop preview"
+              hidden
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </svg>
+              Stop
+            </button>
+            <label class="alarm-repeat-label">
+              <input id="alarm-repeat" type="checkbox" />
+              <span>Daily</span>
+            </label>
+            <button type="submit" class="button primary">Add alarm</button>
+          </form>
+
+          <div id="alarm-ringing-banner" class="alarm-banner" hidden>
+            <div>
+              <strong id="alarm-ringing-title">Alarm</strong>
+              <p id="alarm-ringing-time">It's time.</p>
+            </div>
+            <div class="alarm-banner-actions">
+              <button id="alarm-snooze" class="button" type="button">
+                Snooze 5m
+              </button>
+              <button id="alarm-dismiss" class="button primary" type="button">
+                Dismiss
+              </button>
+            </div>
+          </div>
+
+          <div id="alarms-list" class="alarms-list"></div>
+        </div>
+
+        <div id="world-clock-view" class="world-clock-view" hidden>
+          <form id="world-clock-form" class="world-clock-form">
+            <div class="world-clock-search">
+              <input
+                id="world-clock-input"
+                type="text"
+                placeholder="Search 400+ cities (e.g., Tokyo, London, Paris)..."
+                autocomplete="off"
+                aria-label="Search city"
+              />
+              <div id="world-clock-suggestions" class="world-clock-suggestions" hidden></div>
+            </div>
+            <button type="submit" class="button primary">Add city</button>
+          </form>
+
+          <div id="world-clock-list" class="world-clock-list"></div>
         </div>
 
         <div class="timer-footer">
@@ -397,6 +561,65 @@
                   />
                 </div>
               </div>
+            </div>
+          </section>
+
+          <!-- Soundtrack -->
+
+          <section class="settings-section">
+            <div class="soundtrack-header">
+              <h3>Soundtrack</h3>
+              <div class="soundtrack-actions">
+                <button
+                  id="music-preview-stop"
+                  type="button"
+                  class="button subtle"
+                  title="Stop preview"
+                  hidden
+                >
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="6" y="6" width="12" height="12" rx="2" />
+                  </svg>
+                  Stop
+                </button>
+                <div class="music-status" id="music-status">
+                  <span class="eq-bars" id="eq-bars" aria-hidden="true">
+                    <span></span><span></span><span></span><span></span>
+                  </span>
+                  <span id="music-now-playing">Paused</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="music-genres" role="group" aria-label="Music genre">
+              <button type="button" class="genre-pill active" data-genre="chill" aria-pressed="true">Chill</button>
+              <button type="button" class="genre-pill" data-genre="work" aria-pressed="false">Work</button>
+              <button type="button" class="genre-pill" data-genre="relax" aria-pressed="false">Relax</button>
+              <button type="button" class="genre-pill" data-genre="disco" aria-pressed="false">Disco</button>
+              <button type="button" class="genre-pill" data-genre="lofi" aria-pressed="false">Lo-Fi</button>
+              <button type="button" class="genre-pill" data-genre="jazz" aria-pressed="false">Jazz</button>
+              <button type="button" class="genre-pill" data-genre="synthwave" aria-pressed="false">Synthwave</button>
+              <button type="button" class="genre-pill" data-genre="ambient" aria-pressed="false">Ambient</button>
+              <button type="button" class="genre-pill" data-genre="acoustic" aria-pressed="false">Acoustic</button>
+              <button type="button" class="genre-pill" data-genre="rain" aria-pressed="false">Rainy Day</button>
+              <button type="button" class="genre-pill" data-genre="classical" aria-pressed="false">Classical</button>
+              <button type="button" class="genre-pill" data-genre="bossa" aria-pressed="false">Bossa Nova</button>
+              <button type="button" class="genre-pill" data-genre="meditation" aria-pressed="false">Meditation</button>
+              <button type="button" class="genre-pill" data-genre="upbeat" aria-pressed="false">Upbeat</button>
+            </div>
+
+            <div class="music-controls">
+              <label class="music-volume">
+                <span>Volume</span>
+                <input
+                  id="music-volume"
+                  type="range"
+                  min="0"
+                  max="100"
+                  value="60"
+                  aria-label="Music volume"
+                />
+              </label>
             </div>
           </section>
 

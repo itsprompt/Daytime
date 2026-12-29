@@ -1,4 +1,4 @@
-const CACHE_NAME = "daytime-v1";
+const CACHE_NAME = "daytime-v3";
 
 const APP_FILES = [
   "./",
